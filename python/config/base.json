@@ -1,0 +1,9 @@
+{
+  "start_date": "2026-09-25",
+  "end_date": "2026-09-27",
+  "station": "ALGO00CAN",
+  "types": ["obs", "nav", "sp3", "clk"],
+  "output": "data/raw"
+  "uncompress": true
+  "noverrides": false
+}

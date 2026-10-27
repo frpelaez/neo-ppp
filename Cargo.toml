@@ -1,0 +1,12 @@
+[package]
+name = "neo-ppp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.104"
+nalgebra = "0.35.0"
+ort = "2.0.0-rc.13"
+rinex = "0.22.0"
+sp3 = { version = "1.4.1", features = ["flate2"] }
+thiserror = "2.0.21"

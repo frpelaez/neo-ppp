@@ -1,0 +1,18 @@
+[project]
+name = "file-collector"
+version = "0.1.0"
+description = "CLI tool for automatic GNSS files dowloads"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "python-dotenv>=1.2.4",
+    "requests>=2.31.0",
+    "tqdm>=4.66.0",
+]
+
+[project.scripts]
+file-collector = "file_collector.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,10 @@
+/target
+/data
+/models/*.onnx
+*data*
+*.gz
+*.crx
+*.rnx
+*.sp3
+*.clk
+*__pycache__*
