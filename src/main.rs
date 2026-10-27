@@ -35,9 +35,9 @@ fn main() -> Result<()> {
         for (sv, sv_obs) in &epoch_obs.sv_observations {
             if sv.constellation == rinex::prelude::Constellation::GPS
                 && let Some(if_res) = compute_ionosphere_free_gps(sv_obs)
-                && let Ok(sat_pos) = sp3_reader.get_satellite_position(epoch_obs.epoch, *sv)
+                && let Ok(sat_pos_m) = sp3_reader.get_satellite_position(epoch_obs.epoch, *sv)
             {
-                let geom = compute_geometry(&approx_pos, &sat_pos);
+                let geom = compute_geometry(&approx_pos, &sat_pos_m);
                 println!(
                     "[GPS {}] Geometric distance = {:.3} m | P3 = {:.3} m | LOS = [{:.3}, {:.3}, {:.3}] m",
                     sv, geom.range, if_res.p3, geom.los.x, geom.los.y, geom.los.z

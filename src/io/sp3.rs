@@ -24,7 +24,7 @@ impl Sp3Reader {
             .parsed
             .satellite_position_lagrangian_11_interpolation(sv, epoch)
         {
-            Some((x, y, z)) => Ok(Vector3::new(x, y, z)),
+            Some((x, y, z)) => Ok(Vector3::new(x, y, z) * 1000.0),
             None => Err(IoError::RinexParse(format!(
                 "Error interpolating SP3 position for {} at epoch {}",
                 sv, epoch
