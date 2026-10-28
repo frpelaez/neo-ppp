@@ -1,3 +1,4 @@
+import asyncio
 import argparse
 import json
 from os import environ
@@ -45,6 +46,12 @@ def main():
         type=str,
         help="Path to optional JSON config file with parameter overrides",
     )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=4,
+        help="Maximum number of concurrent downloads",
+    )
 
     args = parser.parse_args()
 
@@ -64,6 +71,7 @@ def main():
     uncompress = args.uncompress or config.get("uncompress", True)
     disable_overrides = args.disable_overrides or config.get("disable_overrides", False)
     output_dir = Path(args.output or config.get("output", "data/raw"))
+    max_concurrent_downloads = args.jobs or config.get("jobs", 4)
 
     if not start_date or not end_date:
         parser.error(
@@ -78,13 +86,16 @@ def main():
         return
 
     collector = FileCollector(user, password, output_dir)
-    collector.run(
-        start_date,
-        end_date,
-        station,
-        types,
-        uncompress_files=uncompress,
-        override_existing_files=not disable_overrides,
+    asyncio.run(
+        collector.run(
+            start_date,
+            end_date,
+            station,
+            types,
+            uncompress_files=uncompress,
+            override_existing_files=not disable_overrides,
+            max_concurrent_downloads=max_concurrent_downloads,
+        )
     )
 
 

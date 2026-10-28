@@ -1,10 +1,11 @@
-from os import environ
+import asyncio
 import gzip
 import shutil
 from datetime import datetime, timedelta
+from os import environ
 from pathlib import Path
+
 import requests
-from tqdm import tqdm
 
 
 class EarthdataSession(requests.Session):
@@ -26,7 +27,7 @@ class FileCollector:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.session = EarthdataSession(username, password)
 
-    def run(
+    async def run(
         self,
         start_date: str,
         end_date: str,
@@ -34,6 +35,7 @@ class FileCollector:
         file_types: list[str],
         uncompress_files: bool = True,
         override_existing_files: bool = True,
+        max_concurrent_downloads: int = 4,
     ):
         base_cddis_data = environ.get("BASE_CDDIS_DATA")
         base_cddis_products = environ.get("BASE_CDDIS_PRODUCTS")
@@ -54,44 +56,49 @@ class FileCollector:
         )
 
         gps_epoch = datetime(1980, 1, 6)
+        all_targets = []
 
-        for date in tqdm(dates_to_process, desc="Download progress"):
-            print()
+        for date in dates_to_process:
             year = date.strftime("%Y")
             doy = date.strftime("%j")
             yy = date.strftime("%y")
             gps_week = int((date - gps_epoch).days / 7)
 
-            targets = []
-
             if "obs" in file_types:
                 obs_fn = f"{station}_R_{year}{doy}0000_01D_30S_MO.crx.gz"
                 obs_url = f"{base_cddis_data}/{year}/{doy}/{yy}d/{obs_fn}"
-                targets.append((obs_url, obs_fn))
+                all_targets.append((obs_url, obs_fn))
 
             if "nav" in file_types:
                 nav_fn = f"BRDC00IGS_R_{year}{doy}0000_01D_MN.rnx.gz"
                 nav_url = f"{base_cddis_data}/{year}/brdc/{nav_fn}"
-                targets.append((nav_url, nav_fn))
+                all_targets.append((nav_url, nav_fn))
 
             if "sp3" in file_types:
                 sp3_fn = f"GFZ0OPSRAP_{year}{doy}0000_01D_05M_ORB.SP3.gz"
                 sp3_url = f"{base_cddis_products}/{gps_week}/{sp3_fn}"
-                targets.append((sp3_url, sp3_fn))
+                all_targets.append((sp3_url, sp3_fn))
 
             if "clk" in file_types:
                 clk_fn = f"GFZ0OPSRAP_{year}{doy}0000_01D_30S_CLK.CLK.gz"
                 clk_url = f"{base_cddis_products}/{gps_week}/{clk_fn}"
-                targets.append((clk_url, clk_fn))
+                all_targets.append((clk_url, clk_fn))
 
-            for url, fname in targets:
-                if (
-                    self._download_file(
-                        url, fname, override_existing_files=override_existing_files
+        semaphore = asyncio.Semaphore(max_concurrent_downloads)
+
+        async def download_and_process_task(url: str, fname: str):
+            async with semaphore:
+                success = await asyncio.to_thread(
+                    self._download_file, url, fname, override_existing_files
+                )
+                if success and uncompress_files:
+                    await asyncio.to_thread(
+                        self._uncompress_gz, self.output_dir / fname
                     )
-                    and uncompress_files
-                ):
-                    self._uncompress_gz(self.output_dir / fname)
+
+        tasks = [download_and_process_task(url, fname) for url, fname in all_targets]
+        await asyncio.gather(*tasks)
+        print("[*] All downloads completed succesfully")
 
     def _download_file(
         self, url: str, target_filename: str, override_existing_files: bool = True
