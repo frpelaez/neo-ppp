@@ -6,11 +6,15 @@ use neo_ppp::{
 use std::path::Path;
 
 fn main() -> Result<()> {
-    let obs_path = "python/data/raw/ALGO00CAN_R_20262440000_01D_30S_MO.crx";
-    let sp3_path = "python/data/raw/GFZ0OPSRAP_20262440000_01D_05M_ORB.SP3";
+    let obs_path = "data/ALGO00CAN_R_20262440000_01D_30S_MO.crx";
+    let sp3_path = "data/GFZ0OPSRAP_20262440000_01D_05M_ORB.SP3";
 
-    if !Path::new(obs_path).exists() || !Path::new(sp3_path).exists() {
-        println!("Input files missing");
+    if !Path::new(obs_path).exists() {
+        println!("Input file missing: {}", obs_path);
+        return Ok(());
+    }
+    if !Path::new(sp3_path).exists() {
+        println!("Input file missing: {}", sp3_path);
         return Ok(());
     }
 

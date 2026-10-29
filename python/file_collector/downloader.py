@@ -134,7 +134,7 @@ class FileCollector:
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
 
-            print(f"[✓] File saved correctly: {out_path}")
+            print(f"[✓] File downloaded correctly: {out_path}")
             return True
         except Exception as e:
             print(f"\n[!] Error while downloading {target_filename}: {e}")

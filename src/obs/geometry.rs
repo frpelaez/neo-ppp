@@ -1,7 +1,7 @@
 use nalgebra::Vector3;
 
 use crate::{
-    constants::{OMEGA_E, SPEED_OF_LIGHT},
+    constants::{EARTH_ANGULAR_VELOCITY, SPEED_OF_LIGHT},
     io::ApproxPosition,
 };
 
@@ -25,7 +25,7 @@ pub fn compute_geometry(rx_pos: &ApproxPosition, sat_pos: &Vector3<f64>) -> SatG
     let rho_approx = diff_initial.norm();
     let tau = rho_approx / SPEED_OF_LIGHT;
 
-    let alpha = OMEGA_E * tau;
+    let alpha = EARTH_ANGULAR_VELOCITY * tau;
     let cos_a = alpha.cos();
     let sin_a = alpha.sin();
 
