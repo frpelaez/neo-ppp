@@ -41,7 +41,7 @@ impl ExtendedKalmanFilter {
     }
 
     /// Time Update (Predictor step of EKF)
-    /// Propagates the state forward in time and adds proces noise (Q matrix)
+    /// Propagates the state forward in time and adds proces noise (`Q` matrix)
     /// For a static or kinematic station, position is modeled as a constant/random walk,
     /// receiver clock as white noise and troposphere as a random walk
     pub fn predict(&mut self, process_noise_q: &DMatrix<f64>) {
@@ -57,7 +57,7 @@ impl ExtendedKalmanFilter {
     }
 
     /// Measurement Update (Correction step of EKF)
-    /// Incorporates the epoch's measurement system (innovation y and design H) and measurement
+    /// Incorporates the epoch's measurement system (innovation `y` and design `H`) and measurement
     /// noise (R matrix)
     pub fn correct(
         &mut self,
@@ -69,7 +69,7 @@ impl ExtendedKalmanFilter {
 
         // Innovation covariance S = H * P * H^T + R
         let p_ht = &self.covariance * h.transpose();
-        let s_matrix = h * &p_ht * measurement_noise_r;
+        let s_matrix = h * &p_ht + measurement_noise_r;
 
         // Kalman gain K = P * H^T * S^-1
         let s_inv = s_matrix

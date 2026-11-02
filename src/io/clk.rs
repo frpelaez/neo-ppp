@@ -28,7 +28,7 @@ impl ClkReader {
         let epoch_data = clock_record.get(&epoch)?;
 
         let clock_type = ClockType::SV(sv);
-        let profile_type = ClockProfileType::AS;
+        let profile_type = ClockProfileType::AR;
         let clock_key = ClockKey {
             clock_type,
             profile_type,
@@ -46,7 +46,7 @@ impl ClkReader {
         let clock_record = self.parsed.record.as_clock()?;
 
         let clock_type = ClockType::SV(sv);
-        let profile_type = ClockProfileType::AS;
+        let profile_type = ClockProfileType::AR;
         let clock_key = ClockKey {
             clock_type,
             profile_type,
