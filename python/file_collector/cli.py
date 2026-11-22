@@ -1,5 +1,5 @@
-import asyncio
 import argparse
+import asyncio
 import json
 from os import environ
 from pathlib import Path
@@ -9,92 +9,143 @@ from dotenv import load_dotenv
 from file_collector.downloader import FileCollector
 
 
-def main():
-    load_dotenv()
+DEFAULTS = {
+    "start_date": None,
+    "end_date": None,
+    "station": "ALGO00CAN",
+    "types": ["obs", "nav", "sp3", "clk"],
+    "output": "data/raw",
+    "uncompress": True,
+    "disable_overrides": False,
+    "jobs": 4,
+}
+FILE_TYPES = {"obs", "nav", "sp3", "clk"}
 
+
+def build_parser():
     parser = argparse.ArgumentParser(
         description="File Collector: automatic GNSS downloads"
     )
-
-    parser.add_argument("--start-date", type=str, help="Start date (YYYY-MM-DD)")
-    parser.add_argument("--end-date", type=str, help="End date (YYYY-MM-DD)")
     parser.add_argument(
-        "--station",
-        type=str,
-        default="ALGO00CAN",
-        help="Station code (e.g. ALGO00CAN)",
+        "--config", type=Path, help="JSON file used as the base configuration"
     )
+    parser.add_argument("--start-date", help="Start date (YYYY-MM-DD)")
+    parser.add_argument("--end-date", help="End date (YYYY-MM-DD)")
+    parser.add_argument("--station", help="Station code (e.g. ALGO00CAN)")
     parser.add_argument(
         "--types",
         nargs="+",
-        default=["obs", "nav", "sp3", "clk"],
-        help="File types to retrieve: obs, nav, sp3, clk",
+        choices=sorted(FILE_TYPES),
+        help="File types to retrieve",
     )
-    parser.add_argument(
-        "--output", type=str, default="data/raw", help="Output directory"
-    )
-    parser.add_argument(
-        "--uncompress", type=bool, default=True, help="Uncompress downloaded files"
-    )
-    parser.add_argument(
-        "--disable-overrides",
+    parser.add_argument("--output", help="Output directory")
+    uncompress = parser.add_mutually_exclusive_group()
+    uncompress.add_argument(
+        "--uncompress",
+        dest="uncompress",
         action="store_true",
-        help="Prevent overrides on existing files",
+        default=None,
+        help="Uncompress downloaded files",
+    )
+    uncompress.add_argument(
+        "--no-uncompress",
+        dest="uncompress",
+        action="store_false",
+        help="Keep downloaded files compressed",
+    )
+    overrides = parser.add_mutually_exclusive_group()
+    overrides.add_argument(
+        "--disable-overrides",
+        dest="disable_overrides",
+        action="store_true",
+        default=None,
+        help="Keep existing files",
+    )
+    overrides.add_argument(
+        "--enable-overrides",
+        dest="disable_overrides",
+        action="store_false",
+        help="Allow replacing existing files",
     )
     parser.add_argument(
-        "--config",
-        type=str,
-        help="Path to optional JSON config file with parameter overrides",
+        "--jobs", type=int, help="Maximum number of concurrent downloads"
     )
-    parser.add_argument(
-        "--jobs",
-        type=int,
-        default=4,
-        help="Maximum number of concurrent downloads",
+    return parser
+
+
+def resolve_options(args, parser):
+    options = DEFAULTS.copy()
+    if args.config is not None:
+        try:
+            config = json.loads(args.config.read_text())
+        except (OSError, ValueError) as exc:
+            parser.error(f"cannot read config {args.config}: {exc}")
+        if not isinstance(config, dict):
+            parser.error("config must be a JSON object")
+        unknown = set(config) - set(DEFAULTS)
+        if unknown:
+            parser.error(f"unknown config option(s): {', '.join(sorted(unknown))}")
+        options.update(config)
+
+    options.update(
+        (key, value)
+        for key, value in vars(args).items()
+        if key != "config" and value is not None
     )
 
-    args = parser.parse_args()
-
-    config = {}
-    if args.config and Path(args.config).exists():
-        with open(args.config, "r") as f:
-            config = json.load(f)
-
-    start_date = args.start_date or config.get("start_date")
-    end_date = args.end_date or config.get("end_date")
-    station = args.station or config.get("station", "ALGO00CAN")
-    types = (
-        args.types
-        if args.types != ["obs", "nav", "sp3", "clk"]
-        else config.get("types", ["obs", "nav", "sp3", "clk"])
-    )
-    uncompress = args.uncompress or config.get("uncompress", True)
-    disable_overrides = args.disable_overrides or config.get("disable_overrides", False)
-    output_dir = Path(args.output or config.get("output", "data/raw"))
-    max_concurrent_downloads = args.jobs or config.get("jobs", 4)
-
-    if not start_date or not end_date:
+    if not options["start_date"] or not options["end_date"]:
         parser.error(
-            "Both --start-date and --end-date must be provided (or a config file with these values)."
+            "both --start-date and --end-date are required, either in the config or CLI"
         )
+    for key in ("start_date", "end_date", "station", "output"):
+        if not isinstance(options[key], str) or not options[key]:
+            parser.error(f"{key} must be a non-empty string")
+    if (
+        not isinstance(options["types"], list)
+        or not options["types"]
+        or any(
+            not isinstance(item, str) or item not in FILE_TYPES
+            for item in options["types"]
+        )
+    ):
+        parser.error(
+            f"types must be a non-empty list containing only {', '.join(sorted(FILE_TYPES))}"
+        )
+    for key in ("uncompress", "disable_overrides"):
+        if not isinstance(options[key], bool):
+            parser.error(f"{key} must be a boolean")
+    if (
+        isinstance(options["jobs"], bool)
+        or not isinstance(options["jobs"], int)
+        or options["jobs"] < 1
+    ):
+        parser.error("jobs must be a positive integer")
+    return options
+
+
+def main():
+    load_dotenv()
+    parser = build_parser()
+    options = resolve_options(parser.parse_args(), parser)
 
     user = environ.get("EARTHDATA_USER")
     password = environ.get("EARTHDATA_PASS")
 
     if not user or not password:
-        print("[!] Error: env variables required: EARTHDATA_USER and EARTHDATA_PASS.")
-        return
+        parser.error(
+            "environment variables EARTHDATA_USER and EARTHDATA_PASS are required"
+        )
 
-    collector = FileCollector(user, password, output_dir)
+    collector = FileCollector(user, password, Path(options["output"]))
     asyncio.run(
         collector.run(
-            start_date,
-            end_date,
-            station,
-            types,
-            uncompress_files=uncompress,
-            override_existing_files=not disable_overrides,
-            max_concurrent_downloads=max_concurrent_downloads,
+            options["start_date"],
+            options["end_date"],
+            options["station"],
+            options["types"],
+            uncompress_files=options["uncompress"],
+            override_existing_files=not options["disable_overrides"],
+            max_concurrent_downloads=options["jobs"],
         )
     )
 

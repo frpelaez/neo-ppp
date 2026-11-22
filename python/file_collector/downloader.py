@@ -93,7 +93,9 @@ class FileCollector:
                 )
                 if success and uncompress_files:
                     await asyncio.to_thread(
-                        self._uncompress_gz, self.output_dir / fname
+                        self._uncompress_gz,
+                        self.output_dir / fname,
+                        override_existing_files,
                     )
 
         tasks = [download_and_process_task(url, fname) for url, fname in all_targets]
@@ -105,17 +107,13 @@ class FileCollector:
     ) -> bool:
         out_path = self.output_dir / target_filename
 
-        if out_path.exists():
-            with open(out_path, "rb") as f:
-                if f.read(2) == b"\x1f\x8b":
-                    print(f"[+] {target_filename} already exists. Skipping")
-                    return True
-            out_path.unlink()
-
-        if out_path.with_suffix("").exists() and not override_existing_files:
+        if not override_existing_files and out_path.with_suffix("").exists():
             print(
-                f"[+] {target_filename} already exists. Skipping because `disable-overrides` is set to True"
+                f"[+] {target_filename} already exists. Skipping because --disable-overrides is set"
             )
+            return False
+        if not override_existing_files and out_path.exists():
+            print(f"[+] {target_filename} already exists. Skipping download")
             return True
 
         try:
@@ -140,9 +138,9 @@ class FileCollector:
             print(f"\n[!] Error while downloading {target_filename}: {e}")
             return False
 
-    def _uncompress_gz(self, gz_path: Path):
+    def _uncompress_gz(self, gz_path: Path, override_existing_files: bool = True):
         decompressed_path = gz_path.with_suffix("")
-        if decompressed_path.exists():
+        if decompressed_path.exists() and not override_existing_files:
             return
         with gzip.open(gz_path, "rb") as f_in:
             with open(decompressed_path, "wb") as f_out:
