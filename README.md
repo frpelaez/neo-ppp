@@ -21,7 +21,7 @@ input directory must contain one observation file (`*_01D_30S_MO.crx`), one orbi
 file (`*_01D_05M_ORB.SP3`), and one clock file (`*_01D_30S_CLK.CLK`) for each
 requested day. Files are matched using the year and day of year in their names;
 missing or ambiguous matches cause an error. Navigation files are currently
-unused. The optional [Python file collector](python/README.md) can download the
+unused. The optional [Python file collector](python/file-collector/README.md) can download the
 input products.
 
 | Argument | Required | Description |

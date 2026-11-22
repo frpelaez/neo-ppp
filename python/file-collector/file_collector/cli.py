@@ -16,8 +16,9 @@ DEFAULTS = {
     "types": ["obs", "nav", "sp3", "clk"],
     "output": "data/raw",
     "uncompress": True,
-    "disable_overrides": False,
+    "disable_overrides": True,
     "jobs": 4,
+    "max_retries": 3,
 }
 FILE_TYPES = {"obs", "nav", "sp3", "clk"}
 
@@ -70,6 +71,11 @@ def build_parser():
     parser.add_argument(
         "--jobs", type=int, help="Maximum number of concurrent downloads"
     )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        help="Retries after the initial attempt for a transient download failure",
+    )
     return parser
 
 
@@ -120,6 +126,12 @@ def resolve_options(args, parser):
         or options["jobs"] < 1
     ):
         parser.error("jobs must be a positive integer")
+    if (
+        isinstance(options["max_retries"], bool)
+        or not isinstance(options["max_retries"], int)
+        or options["max_retries"] < 0
+    ):
+        parser.error("max_retries must be a non-negative integer")
     return options
 
 
@@ -146,6 +158,7 @@ def main():
             uncompress_files=options["uncompress"],
             override_existing_files=not options["disable_overrides"],
             max_concurrent_downloads=options["jobs"],
+            max_retries=options["max_retries"],
         )
     )
 

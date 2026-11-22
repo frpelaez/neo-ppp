@@ -6,5 +6,6 @@
   "output": "data/raw",
   "uncompress": true,
   "disable_overrides": false,
-  "jobs": 4
+  "jobs": 4,
+  "max_retries": 3
 }
