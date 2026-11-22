@@ -4,11 +4,23 @@ pub const SPEED_OF_LIGHT: f64 = 299_792_458.0;
 /// Earth's angular velocity (WGS84) [rad/s]
 pub const EARTH_ANGULAR_VELOCITY: f64 = 7.292115e-5;
 
+/// WGS84 semi-major axis [m]
+pub const WGS84_SEMI_MAJOR_AXIS: f64 = 6_378_137.0;
+
+/// WGS84 flattening
+pub const WGS84_FLATTENING: f64 = 1.0 / 298.257_223_563;
+
 /// Sea level standard atmospheric pressure [hPa]
 pub const STD_PRESSURE: f64 = 1013.25;
 
 /// Sea level standard temperature [°C]
 pub const STD_TEMPERATURE: f64 = 15.0;
+
+/// Standard atmospheric temperature lapse rate [°C/m]
+pub const STD_TEMPERATURE_LAPSE_RATE: f64 = 0.0065;
+
+/// Assumed relative humidity when local meteorological data is unavailable
+pub const STD_RELATIVE_HUMIDITY: f64 = 0.5;
 
 /// Celsius to Kelvin offset [K]
 pub const KELVIN_OFFSET: f64 = 273.15;

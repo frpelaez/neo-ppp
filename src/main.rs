@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use chrono::{Datelike, NaiveDate};
 use clap::Parser;
-use nalgebra::{DMatrix, DVector, Vector3};
+use nalgebra::{DMatrix, DVector};
 use neo_ppp::{
     cli::Cli,
     constants::SPEED_OF_LIGHT,
@@ -9,15 +9,37 @@ use neo_ppp::{
     obs::{
         compute_geometry, compute_ionosphere_free_gps,
         corrections::{compute_relativistic_correction, compute_tropospheric_delay},
+        ecef_to_geodetic,
         ekf::{
-            ExtendedKalmanFilter, assemble_epoch_measurement_system, compute_pseudorange_innovation,
+            ExtendedKalmanFilter, assemble_epoch_measurement_system, compute_phase_innovation,
+            compute_pseudorange_innovation,
         },
+        elevation_from_los,
+        phase::AmbiguityTracker,
     },
 };
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+use rinex::prelude::{Duration, Epoch};
+
+const ELEVATION_MASK_RAD: f64 = std::f64::consts::PI / 36.0; // 5 degrees
+
+#[derive(Default)]
+struct RunStats {
+    epochs_read: usize,
+    epochs_solved: usize,
+    code_used: usize,
+    phase_used: usize,
+    missing_orbit: usize,
+    below_elevation_mask: usize,
+    missing_clock: usize,
+    phase_arc_resets: usize,
+    filter_failures: usize,
+    last_solution_epoch: Option<Epoch>,
+}
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -41,11 +63,13 @@ fn main() -> Result<()> {
     q_data[6] = 0.001;
     q_data[12] = 0.001;
     q_data[18] = 10.0;
-    q_data[0] = 0.0001;
+    q_data[24] = 0.0001;
     let process_noise_q = DMatrix::from_row_slice(5, 5, &q_data);
 
     let mut approx_pos: Option<ApproxPosition> = None;
     let mut epoch_idx = 0;
+    let mut ambiguities = AmbiguityTracker::default();
+    let mut stats = RunStats::default();
 
     for (date, [obs_path, sp3_path, clk_path]) in input_files {
         println!("[*] Processing {date}");
@@ -74,28 +98,62 @@ fn main() -> Result<()> {
 
         let epochs = obs_reader.extract_epochs();
         println!("[*] Processing {} epochs...", epochs.len());
+        let mut missing_clock_count = 0usize;
+        let mut cycle_slip_count = 0usize;
 
         for epoch_obs in &epochs {
+            stats.epochs_read += 1;
             let mut updates = Vec::new();
+            let mut code_count = 0usize;
+            let mut phase_count = 0usize;
 
             ekf.predict(&process_noise_q);
+            let predicted_pos = ekf.receiver_position(approx_pos);
+            let receiver_geodetic = ecef_to_geodetic(&predicted_pos)
+                .context("Cannot convert predicted receiver position to WGS84 coordinates")?;
 
             for (sv, sv_obs) in &epoch_obs.sv_observations {
                 if sv.constellation == rinex::prelude::Constellation::GPS
                     && let Some(if_res) = compute_ionosphere_free_gps(sv_obs)
-                    && let Ok(sat_pos_m) = sp3_reader.get_satellite_position(epoch_obs.epoch, *sv)
+                    && if_res.p3.is_finite()
                 {
-                    // mock sat vel for prototype
-                    let sat_vel_m = Vector3::zeros();
-                    let geom = compute_geometry(approx_pos, &sat_pos_m);
-                    let sat_clock_m = clk_reader
-                        .get_satellite_clock_bias(epoch_obs.epoch, *sv)
-                        .unwrap_or(0.0)
-                        * SPEED_OF_LIGHT;
+                    // Remove the estimated receiver clock from the observed light travel time.
+                    let travel_time_s = (if_res.p3 - ekf.state[3]) / SPEED_OF_LIGHT;
+                    if !travel_time_s.is_finite() || travel_time_s <= 0.0 {
+                        continue;
+                    }
+                    let transmit_epoch = epoch_obs.epoch - Duration::from_seconds(travel_time_s);
+                    let Ok(sat_pos_m) = sp3_reader.get_satellite_position(transmit_epoch, *sv)
+                    else {
+                        stats.missing_orbit += 1;
+                        continue;
+                    };
+                    let Ok(sat_vel_m) = sp3_reader.get_satellite_velocity(transmit_epoch, *sv)
+                    else {
+                        stats.missing_orbit += 1;
+                        continue;
+                    };
+                    let geom = compute_geometry(&predicted_pos, &sat_pos_m, travel_time_s);
+                    let elevation_rad = elevation_from_los(&receiver_geodetic, &geom.los);
+                    if elevation_rad < ELEVATION_MASK_RAD {
+                        stats.below_elevation_mask += 1;
+                        continue;
+                    }
+                    let Some(clock_bias_s) =
+                        clk_reader.interpolate_satellite_clock_bias(transmit_epoch, *sv)
+                    else {
+                        missing_clock_count += 1;
+                        stats.missing_clock += 1;
+                        continue;
+                    };
+                    let sat_clock_m = clock_bias_s * SPEED_OF_LIGHT;
                     let rel_corr_m =
                         compute_relativistic_correction(&sat_pos_m, &sat_vel_m) * SPEED_OF_LIGHT;
-                    let elevation_rad = 1.0; // ~57 degrees for now
-                    let trop_delay = compute_tropospheric_delay(0.0, elevation_rad);
+                    let trop_delay = compute_tropospheric_delay(
+                        receiver_geodetic.latitude_rad,
+                        receiver_geodetic.height_m,
+                        elevation_rad,
+                    );
                     let predicted_rx_clock = ekf.state[3];
                     let measurement_update = compute_pseudorange_innovation(
                         if_res.p3,
@@ -103,60 +161,119 @@ fn main() -> Result<()> {
                         sat_clock_m,
                         rel_corr_m,
                         trop_delay,
+                        ekf.state[4],
                         predicted_rx_clock,
                         &geom.los,
                         elevation_rad,
                     );
 
+                    if let Some(phase) = if_res.phase
+                        && phase.l3.is_finite()
+                        && phase.geometry_free.is_finite()
+                    {
+                        let (index, reset) =
+                            ambiguities.observe(&mut ekf, epoch_obs.epoch, *sv, if_res.p3, &phase);
+                        if reset {
+                            cycle_slip_count += 1;
+                            stats.phase_arc_resets += 1;
+                        }
+                        updates.push(compute_phase_innovation(
+                            &measurement_update,
+                            if_res.p3,
+                            phase.l3,
+                            ekf.state[index],
+                            index,
+                        ));
+                        phase_count += 1;
+                    }
                     updates.push(measurement_update);
+                    code_count += 1;
                 }
             }
 
-            if updates.len() >= 4
-                && let Some(measurement_system) = assemble_epoch_measurement_system(&updates)
+            if code_count >= 4
+                && let Some(measurement_system) =
+                    assemble_epoch_measurement_system(&updates, ekf.state.len())
             {
-                let n_sats = updates.len();
-                let mut r_data = vec![0.0; n_sats * n_sats];
-                for i in 0..n_sats {
-                    r_data[i * n_sats + i] = 2.0 * 2.0;
+                let n_measurements = updates.len();
+                let mut r_data = vec![0.0; n_measurements * n_measurements];
+                for (i, update) in updates.iter().enumerate() {
+                    r_data[i * n_measurements + i] = if update.ambiguity_index.is_some() {
+                        0.03 * 0.03
+                    } else {
+                        2.0 * 2.0
+                    };
                 }
-                let measurement_noise_r = DMatrix::from_row_slice(n_sats, n_sats, &r_data);
+                let measurement_noise_r =
+                    DMatrix::from_row_slice(n_measurements, n_measurements, &r_data);
 
                 if let Err(e) = ekf.correct(&measurement_system, &measurement_noise_r) {
+                    stats.filter_failures += 1;
                     eprintln!(
                         "[!] EKF correction failed at epoch {}: {}",
                         epoch_obs.epoch, e
                     );
-                } else if epoch_idx % 10 == 0 {
-                    let dx = ekf.state[0];
-                    let dy = ekf.state[1];
-                    let dz = ekf.state[2];
+                } else {
+                    stats.epochs_solved += 1;
+                    stats.code_used += code_count;
+                    stats.phase_used += phase_count;
+                    stats.last_solution_epoch = Some(epoch_obs.epoch);
+                    if epoch_idx % 10 == 0 {
+                        let estimated_pos = ekf.receiver_position(approx_pos);
 
-                    approx_pos.x += dx;
-                    approx_pos.y += dy;
-                    approx_pos.z += dz;
-
-                    ekf.state[0] = 0.0;
-                    ekf.state[1] = 0.0;
-                    ekf.state[2] = 0.0;
-
-                    println!(
-                        "--- Epoch {:4} ({}) --- Sats: {:2} | Est. Pos (X, Y, Z): [{:.3}, {:.3}, {:.3}] m | Clock: {:.3} m",
-                        epoch_idx,
-                        epoch_obs.epoch,
-                        n_sats,
-                        approx_pos.x,
-                        approx_pos.y,
-                        approx_pos.z,
-                        ekf.state[3]
-                    );
+                        println!(
+                            "--- Epoch {:4} ({}) --- Sats: {:2} | Phase: {:2} | Est. Pos (X, Y, Z): [{:.3}, {:.3}, {:.3}] m | Clock: {:.3} m",
+                            epoch_idx,
+                            epoch_obs.epoch,
+                            code_count,
+                            phase_count,
+                            estimated_pos.x,
+                            estimated_pos.y,
+                            estimated_pos.z,
+                            ekf.state[3]
+                        );
+                    }
                 }
             }
             epoch_idx += 1;
         }
+        println!(
+            "[*] {date}: {missing_clock_count} observations skipped without a precise clock; {cycle_slip_count} phase arcs reset"
+        );
     }
 
-    println!("[*] Prototype processing finished successfully!");
+    let last_epoch = stats
+        .last_solution_epoch
+        .context("No epoch had enough valid GPS observations for a solution")?;
+    let reference = approx_pos.context("No receiver reference position was loaded")?;
+    let final_pos = ekf.receiver_position(&reference);
+    println!("[*] Final solution at {last_epoch}");
+    println!(
+        "[*] ECEF X={:.3}, Y={:.3}, Z={:.3} m | Receiver clock={:.3} m | Zenith delay residual={:.3} m",
+        final_pos.x, final_pos.y, final_pos.z, ekf.state[3], ekf.state[4]
+    );
+    println!(
+        "[*] Formal 1-sigma XYZ: [{:.3}, {:.3}, {:.3}] m",
+        ekf.covariance[(0, 0)].sqrt(),
+        ekf.covariance[(1, 1)].sqrt(),
+        ekf.covariance[(2, 2)].sqrt()
+    );
+    println!(
+        "[*] Epochs solved: {}/{} | Code measurements: {} | Phase measurements: {} | Float ambiguities: {}",
+        stats.epochs_solved,
+        stats.epochs_read,
+        stats.code_used,
+        stats.phase_used,
+        ambiguities.tracked_satellites()
+    );
+    println!(
+        "[*] Excluded: orbit/velocity {}, elevation {}, clock {} | Phase arc resets: {} | Filter failures: {}",
+        stats.missing_orbit,
+        stats.below_elevation_mask,
+        stats.missing_clock,
+        stats.phase_arc_resets,
+        stats.filter_failures
+    );
 
     Ok(())
 }

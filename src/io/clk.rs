@@ -1,83 +1,118 @@
-use rinex::clock::{ClockKey, ClockProfileType, ClockType};
-use rinex::prelude::*;
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
+
+use rinex::{
+    clock::{ClockProfileType, ClockType},
+    prelude::*,
+};
 
 use crate::io::error::IoError;
 
-/// Wrapper for reads on precise clock biases
+/// Precise satellite clock biases indexed by satellite and epoch.
 pub struct ClkReader {
-    parsed: Rinex,
+    satellite_biases: HashMap<SV, Vec<(Epoch, f64)>>,
 }
 
 impl ClkReader {
-    /// Open and parse a clock file (RINEX .CLK)
+    /// Open and index AS (satellite) records from a RINEX clock file.
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, IoError> {
         let rinex =
             Rinex::from_file(path.as_ref()).map_err(|e| IoError::RinexParse(e.to_string()))?;
-
         if !rinex.is_clock_rinex() {
             return Err(IoError::UnexpectedRinexType);
         }
 
-        Ok(Self { parsed: rinex })
-    }
-
-    /// Get the clock bias [seconds] of a satellite at epoch
-    pub fn get_satellite_clock_bias(&self, epoch: Epoch, sv: SV) -> Option<f64> {
-        let clock_record = self.parsed.record.as_clock()?;
-        let epoch_data = clock_record.get(&epoch)?;
-
-        let clock_type = ClockType::SV(sv);
-        let profile_type = ClockProfileType::AR;
-        let clock_key = ClockKey {
-            clock_type,
-            profile_type,
-        };
-        let target_data = epoch_data.get(&clock_key)?;
-
-        Some(target_data.bias)
-    }
-
-    pub fn interpolate_satellite_clock_bias(&self, epoch: Epoch, sv: SV) -> Option<f64> {
-        if let Some(bias) = self.get_satellite_clock_bias(epoch, sv) {
-            return Some(bias);
-        }
-
-        let clock_record = self.parsed.record.as_clock()?;
-
-        let clock_type = ClockType::SV(sv);
-        let profile_type = ClockProfileType::AR;
-        let clock_key = ClockKey {
-            clock_type,
-            profile_type,
-        };
-
-        let mut prev: Option<(Epoch, f64)> = None;
-        let mut next: Option<(Epoch, f64)> = None;
-
-        for (&ep, epoch_data) in clock_record {
-            if let Some(clock_profile) = epoch_data.get(&clock_key) {
-                if ep <= epoch {
-                    prev = Some((ep, clock_profile.bias));
-                } else if ep > epoch && next.is_none() {
-                    next = Some((ep, clock_profile.bias));
-                    break;
+        let mut satellite_biases: HashMap<SV, Vec<(Epoch, f64)>> = HashMap::new();
+        if let Some(record) = rinex.record.as_clock() {
+            for (&epoch, profiles) in record {
+                for (key, profile) in profiles {
+                    if key.profile_type == ClockProfileType::AS
+                        && let ClockType::SV(sv) = &key.clock_type
+                        && profile.bias.is_finite()
+                    {
+                        satellite_biases
+                            .entry(*sv)
+                            .or_default()
+                            .push((epoch, profile.bias));
+                    }
                 }
             }
         }
+        if satellite_biases.is_empty() {
+            return Err(IoError::InvalidHeader(
+                "clock file contains no AS satellite bias records".to_string(),
+            ));
+        }
+        for samples in satellite_biases.values_mut() {
+            samples.sort_unstable_by_key(|(epoch, _)| *epoch);
+        }
+        Ok(Self { satellite_biases })
+    }
 
-        match (prev, next) {
-            (Some((t1, b1)), Some((t2, b2))) => {
-                let dt_total = (t2 - t1).to_seconds();
-                if dt_total <= 0.0 {
-                    return Some(b1);
+    /// Exact satellite clock bias [seconds] at an epoch.
+    pub fn get_satellite_clock_bias(&self, epoch: Epoch, sv: SV) -> Option<f64> {
+        let samples = self.satellite_biases.get(&sv)?;
+        let index = samples
+            .binary_search_by_key(&epoch, |(sample_epoch, _)| *sample_epoch)
+            .ok()?;
+        Some(samples[index].1)
+    }
+
+    /// Linearly interpolate a satellite clock bias [seconds] between samples at most 60 s apart.
+    pub fn interpolate_satellite_clock_bias(&self, epoch: Epoch, sv: SV) -> Option<f64> {
+        let samples = self.satellite_biases.get(&sv)?;
+        match samples.binary_search_by_key(&epoch, |(sample_epoch, _)| *sample_epoch) {
+            Ok(index) => Some(samples[index].1),
+            Err(index) if index > 0 && index < samples.len() => {
+                let (before_epoch, before_bias) = samples[index - 1];
+                let (after_epoch, after_bias) = samples[index];
+                let interval_s = (after_epoch - before_epoch).to_seconds();
+                if !(0.0..=60.0).contains(&interval_s) || interval_s == 0.0 {
+                    return None;
                 }
-                let dt = (epoch - t1).to_seconds();
-                let alpha = dt / dt_total;
-
-                Some(b1 + alpha * (b2 - b1))
+                let fraction = (epoch - before_epoch).to_seconds() / interval_s;
+                Some(before_bias + fraction * (after_bias - before_bias))
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ClkReader;
+    use rinex::prelude::{Duration, Epoch, SV};
+    use std::{collections::HashMap, str::FromStr};
+
+    #[test]
+    fn interpolates_satellite_bias_but_rejects_gaps_and_missing_satellites() {
+        let t0 = Epoch::from_str("2026-09-01T00:00:00 GPST").unwrap();
+        let satellite = SV::from_str("G02").unwrap();
+        let other = SV::from_str("G03").unwrap();
+        let reader = ClkReader {
+            satellite_biases: HashMap::from([(
+                satellite,
+                vec![
+                    (t0, 1.0e-4),
+                    (t0 + Duration::from_seconds(30.0), 2.0e-4),
+                    (t0 + Duration::from_seconds(120.0), 3.0e-4),
+                ],
+            )]),
+        };
+
+        assert_eq!(reader.get_satellite_clock_bias(t0, satellite), Some(1.0e-4));
+        assert!(
+            (reader
+                .interpolate_satellite_clock_bias(t0 + Duration::from_seconds(15.0), satellite)
+                .unwrap()
+                - 1.5e-4)
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            reader
+                .interpolate_satellite_clock_bias(t0 + Duration::from_seconds(60.0), satellite)
+                .is_none()
+        );
+        assert!(reader.interpolate_satellite_clock_bias(t0, other).is_none());
     }
 }

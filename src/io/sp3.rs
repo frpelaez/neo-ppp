@@ -31,4 +31,14 @@ impl Sp3Reader {
             ))),
         }
     }
+
+    /// Estimate ECEF velocity [m/s] from interpolated positions 30 seconds before and after
+    /// the requested epoch. Position-only SP3 products do not provide velocity records.
+    pub fn get_satellite_velocity(&self, epoch: Epoch, sv: SV) -> Result<Vector3<f64>, IoError> {
+        const HALF_WINDOW_S: f64 = 30.0;
+        let offset = Duration::from_seconds(HALF_WINDOW_S);
+        let before = self.get_satellite_position(epoch - offset, sv)?;
+        let after = self.get_satellite_position(epoch + offset, sv)?;
+        Ok((after - before) / (2.0 * HALF_WINDOW_S))
+    }
 }
