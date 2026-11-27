@@ -15,6 +15,45 @@ pub struct ClkReader {
 impl ClkReader {
     /// Open and index AS (satellite) records from a RINEX clock file.
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, IoError> {
+        Ok(Self {
+            satellite_biases: Self::read_biases(path)?,
+        })
+    }
+
+    /// Add satellite clock samples within an adjacent-day context window.
+    pub fn extend_from_file<P: AsRef<Path>>(
+        &mut self,
+        path: P,
+        start: Epoch,
+        end: Epoch,
+    ) -> Result<usize, IoError> {
+        let adjacent = Self::read_biases(path)?;
+        Ok(self.append_window(adjacent, start, end))
+    }
+
+    fn append_window(
+        &mut self,
+        adjacent: HashMap<SV, Vec<(Epoch, f64)>>,
+        start: Epoch,
+        end: Epoch,
+    ) -> usize {
+        let mut added = 0;
+        for (sv, samples) in adjacent {
+            let existing = self.satellite_biases.entry(sv).or_default();
+            let original_len = existing.len();
+            existing.extend(
+                samples
+                    .into_iter()
+                    .filter(|(epoch, _)| *epoch >= start && *epoch <= end),
+            );
+            existing.sort_by_key(|(epoch, _)| *epoch);
+            existing.dedup_by_key(|(epoch, _)| *epoch);
+            added += existing.len() - original_len;
+        }
+        added
+    }
+
+    fn read_biases<P: AsRef<Path>>(path: P) -> Result<HashMap<SV, Vec<(Epoch, f64)>>, IoError> {
         let rinex =
             Rinex::from_file(path.as_ref()).map_err(|e| IoError::RinexParse(e.to_string()))?;
         if !rinex.is_clock_rinex() {
@@ -45,7 +84,7 @@ impl ClkReader {
         for samples in satellite_biases.values_mut() {
             samples.sort_unstable_by_key(|(epoch, _)| *epoch);
         }
-        Ok(Self { satellite_biases })
+        Ok(satellite_biases)
     }
 
     /// Exact satellite clock bias [seconds] at an epoch.
@@ -114,5 +153,35 @@ mod tests {
                 .is_none()
         );
         assert!(reader.interpolate_satellite_clock_bias(t0, other).is_none());
+    }
+
+    #[test]
+    fn adjacent_samples_interpolate_across_midnight_without_overwriting_current() {
+        let midnight = Epoch::from_str("2026-09-02T00:00:00 GPST").unwrap();
+        let satellite = SV::from_str("G02").unwrap();
+        let mut reader = ClkReader {
+            satellite_biases: HashMap::from([(satellite, vec![(midnight, 2.0e-4)])]),
+        };
+        let added = reader.append_window(
+            HashMap::from([(
+                satellite,
+                vec![
+                    (midnight - Duration::from_seconds(30.0), 1.0e-4),
+                    (midnight, 9.0e-4),
+                    (midnight - Duration::from_seconds(3600.0), 0.0),
+                ],
+            )]),
+            midnight - Duration::from_seconds(60.0),
+            midnight,
+        );
+        assert_eq!(added, 1);
+        assert_eq!(
+            reader.get_satellite_clock_bias(midnight, satellite),
+            Some(2.0e-4)
+        );
+        let bias = reader
+            .interpolate_satellite_clock_bias(midnight - Duration::from_seconds(15.0), satellite)
+            .unwrap();
+        assert!((bias - 1.5e-4).abs() < 1e-12);
     }
 }

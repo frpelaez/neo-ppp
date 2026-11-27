@@ -24,6 +24,10 @@ pub struct Cli {
     #[arg(short, long, default_value = "results")]
     pub output_dir: PathBuf,
 
+    /// Minutes of adjacent-day orbit and clock data to load at each day boundary (0 disables).
+    #[arg(long, default_value_t = 60)]
+    pub product_padding_minutes: u32,
+
     /// Surveyed receiver ECEF coordinates in meters (X Y Z).
     #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"])]
     pub reference_ecef: Option<Vec<f64>>,
@@ -58,6 +62,9 @@ impl Cli {
         }
         if self.convergence_window_epochs == 0 {
             bail!("convergence window must contain at least one epoch");
+        }
+        if self.product_padding_minutes > 1440 {
+            bail!("product padding cannot exceed one day (1440 minutes)");
         }
         Ok(())
     }

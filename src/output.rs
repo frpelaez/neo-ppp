@@ -11,6 +11,7 @@ use rinex::prelude::Epoch;
 use serde_json::{Value, json};
 
 use crate::io::ApproxPosition;
+use crate::processing::ObservationRecord;
 
 /// One row for every observation epoch, including epochs without a filter update.
 pub struct EpochRecord {
@@ -32,25 +33,6 @@ pub struct EpochRecord {
     pub prefit_phase_rms_m: Option<f64>,
     pub position_error_3d_m: Option<f64>,
     pub processing_ms: f64,
-}
-
-/// One row for every GPS satellite seen in an epoch.
-pub struct ObservationRecord {
-    pub epoch_index: usize,
-    pub epoch: String,
-    pub satellite: String,
-    pub status: &'static str,
-    pub used_in_solution: bool,
-    pub p3_m: Option<f64>,
-    pub l3_m: Option<f64>,
-    pub elevation_deg: Option<f64>,
-    pub snr_l1_dbhz: Option<f64>,
-    pub snr_l2_dbhz: Option<f64>,
-    pub loss_of_lock: Option<bool>,
-    pub geometry_free_m: Option<f64>,
-    pub prefit_code_residual_m: Option<f64>,
-    pub prefit_phase_residual_m: Option<f64>,
-    pub ambiguity_reset: bool,
 }
 
 pub struct RunExporter {
