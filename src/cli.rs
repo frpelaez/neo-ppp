@@ -19,6 +19,22 @@ pub struct Cli {
     /// Directory containing the observation, SP3, and CLK files.
     #[arg(short, long)]
     pub input_dir: PathBuf,
+
+    /// Parent directory for a new run-specific export directory.
+    #[arg(short, long, default_value = "results")]
+    pub output_dir: PathBuf,
+
+    /// Surveyed receiver ECEF coordinates in meters (X Y Z).
+    #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"])]
+    pub reference_ecef: Option<Vec<f64>>,
+
+    /// Three-dimensional error threshold used to measure convergence [m].
+    #[arg(long, default_value_t = 1.0)]
+    pub convergence_threshold_m: f64,
+
+    /// Consecutive solved epochs required below the convergence threshold.
+    #[arg(long, default_value_t = 20)]
+    pub convergence_window_epochs: usize,
 }
 
 impl Cli {
@@ -31,6 +47,17 @@ impl Cli {
                 "input directory does not exist: {}",
                 self.input_dir.display()
             );
+        }
+        if let Some(reference) = &self.reference_ecef
+            && (reference.len() != 3 || reference.iter().any(|value| !value.is_finite()))
+        {
+            bail!("reference ECEF coordinates must be three finite numbers");
+        }
+        if !self.convergence_threshold_m.is_finite() || self.convergence_threshold_m <= 0.0 {
+            bail!("convergence threshold must be a positive finite distance");
+        }
+        if self.convergence_window_epochs == 0 {
+            bail!("convergence window must contain at least one epoch");
         }
         Ok(())
     }

@@ -972,6 +972,7 @@ dependencies = [
  "nalgebra",
  "ort",
  "rinex",
+ "serde_json",
  "sp3",
  "thiserror",
 ]

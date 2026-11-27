@@ -29,6 +29,10 @@ input products.
 | `-s`, `--start-date YYYY-MM-DD` | Yes | First day to process. |
 | `-e`, `--end-date YYYY-MM-DD` | Yes | Last day to process, inclusive. Must be on or after the start date. |
 | `-i`, `--input-dir PATH` | Yes | Directory containing the daily observation, SP3, and CLK files. |
+| `--output-dir PATH` | No | Parent directory for run exports; defaults to `results`. Each run gets a new subdirectory. |
+| `--reference-ecef X Y Z` | No | Surveyed receiver ECEF coordinates in meters, used to compute actual position error and convergence. |
+| `--convergence-threshold-m METERS` | No | Maximum 3D position error for a converged epoch; defaults to `1`. |
+| `--convergence-window-epochs N` | No | Consecutive solved epochs below the threshold needed to confirm convergence; defaults to `20`. |
 | `-h`, `--help` | No | Show CLI help. |
 | `-V`, `--version` | No | Show the package version. |
 
@@ -43,3 +47,29 @@ float rather than fixed integer ambiguities, and assumes standard atmospheric
 conditions when local weather measurements are unavailable. The printed
 uncertainty comes from the filter covariance and is not an external accuracy
 assessment.
+
+## Run exports
+
+Each invocation creates a unique subdirectory under `--output-dir` with three
+files. `epochs.csv` has one row per observation epoch, including epochs without
+a filter correction. It records solution status, estimated ECEF coordinates,
+receiver clock and zenith delay residual, formal position sigmas, measurement
+counts, prefit residual RMS, and processing time. Coordinates on unsolved rows
+are the predicted filter state; only `status=solved` rows are position solutions.
+
+`observations.csv` has one row per GPS satellite seen at each epoch. It records
+whether the measurement entered a successful update, its rejection reason if
+not, ionosphere-free code and phase values, elevation, available L1/L2 signal
+strength, lock-loss flag, geometry-free phase combination, prefit residuals,
+and ambiguity reset flag. Empty fields mean the value was unavailable or could
+not be computed at that processing stage. Epoch numbers link the two CSV files.
+Times are GPS time; distances are meters unless a column says otherwise.
+
+`summary.json` contains the run settings, counts, final solution, and elapsed
+wall time. With `--reference-ecef`, it also contains per-epoch 3D position error
+and a convergence result. Convergence is confirmed after `N` consecutive
+*solved* epochs at or below the threshold. The reported time to confirmation is
+measured from the first solved epoch; an unsolved epoch breaks the streak.
+Without a surveyed reference, the error columns are empty and the convergence
+result is `null`. The RINEX approximate station position initializes the filter
+and is not used as accuracy ground truth.

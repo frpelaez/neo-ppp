@@ -99,7 +99,7 @@ impl ExtendedKalmanFilter {
 
     /// Measurement Update (Correction step of EKF)
     /// Incorporates the epoch's measurement system (innovation `y` and design `H`) and measurement
-    /// noise (R matrix)
+    /// noise (`R` matrix)
     pub fn correct(
         &mut self,
         system: &EpochMeasurementSystem,

@@ -111,9 +111,13 @@ impl RinexObsReader {
                         }
                     } else if observable.is_doppler_observable() {
                         sv_data.doppler.insert(code.clone(), value);
+                    } else if observable.is_ssi_observable() {
+                        sv_data.snr.insert(code.clone(), value);
                     }
 
-                    if let Some(snr) = signal_obs.snr {
+                    if let Some(snr) = signal_obs.snr
+                        && !observable.is_ssi_observable()
+                    {
                         sv_data.snr.insert(code, snr.into());
                     }
                 }
