@@ -9,3 +9,4 @@
 *.sp3
 *.clk
 *__pycache__*
+.env*
