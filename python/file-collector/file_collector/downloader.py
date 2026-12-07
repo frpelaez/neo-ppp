@@ -23,9 +23,12 @@ class EarthdataSession(requests.Session):
     def rebuild_auth(self, prepared_request, response):
         headers = prepared_request.headers
         url = prepared_request.url
-        if "Authorization" not in headers:
-            if "urs.earthdata.nasa.gov" in url or "cddis.nasa.gov" in url:
-                prepared_request.prepare_auth(self.auth)
+        if (
+            "Authorization" not in headers
+            and "urs.earthdata.nasa.gov" in url
+            or "cddis.nasa.gov" in url
+        ):
+            prepared_request.prepare_auth(self.auth)
 
 
 class FileCollector:
@@ -221,7 +224,6 @@ class FileCollector:
         decompressed_path = gz_path.with_suffix("")
         if decompressed_path.exists() and not override_existing_files:
             return
-        with gzip.open(gz_path, "rb") as f_in:
-            with open(decompressed_path, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
+        with gzip.open(gz_path, "rb") as f_in, open(decompressed_path, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
         gz_path.unlink()

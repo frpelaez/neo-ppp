@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 
 from file_collector.downloader import FileCollector
 
-
 DEFAULTS = {
     "start_date": None,
     "end_date": None,
@@ -23,7 +22,7 @@ DEFAULTS = {
 FILE_TYPES = {"obs", "nav", "sp3", "clk"}
 
 
-def build_parser():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="File Collector: automatic GNSS downloads"
     )
@@ -143,7 +142,7 @@ def main():
     user = environ.get("EARTHDATA_USER")
     password = environ.get("EARTHDATA_PASS")
 
-    if not user or not password:
+    if user is None or password is None:
         parser.error(
             "environment variables EARTHDATA_USER and EARTHDATA_PASS are required"
         )

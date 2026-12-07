@@ -1,2 +1,5 @@
 [tool.uv.workspace]
 members = ["python/*"]
+
+[tool.ty.project-manager]
+project = "uv"
