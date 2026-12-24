@@ -6,6 +6,7 @@ use neo_ppp::{
     io::{ApproxPosition, ClkReader, RinexObsReader, Sp3Reader},
     output::{ConvergenceTracker, EpochRecord, RunExporter, position_error_3d_m},
     processing::{ELEVATION_MASK_RAD, EpochOutcome, PppProcessor, ProductReaders},
+    station::StationRegistry,
 };
 use rinex::prelude::{Duration, Epoch};
 use serde_json::json;
@@ -53,6 +54,7 @@ impl From<&EpochOutcome> for EpochOutcomeSnapshot {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     cli.validate()?;
+    let station_registry = StationRegistry::from_file(&cli.station_metadata)?;
     let input_files = discover_inputs(&cli)?;
     let input_manifest: Vec<_> = input_files
         .iter()
@@ -80,6 +82,8 @@ fn main() -> Result<()> {
     let mut processor: Option<PppProcessor> = None;
     let mut stats = RunStats::default();
     let mut station_marker: Option<String> = None;
+    let mut matched_station_key: Option<String> = None;
+    let mut matched_station = None;
     let mut context_manifest = Vec::new();
     let mut last_solution: Option<EpochOutcomeSnapshot> = None;
 
@@ -89,6 +93,12 @@ fn main() -> Result<()> {
             .with_context(|| format!("Error reading RINEX observations: {}", obs_path.display()))?;
         if station_marker.is_none() {
             station_marker = obs_reader.marker_name();
+            if let Some(marker) = &station_marker
+                && let Some((key, station)) = station_registry.match_marker(marker)
+            {
+                matched_station_key = Some(key.to_string());
+                matched_station = Some(station.clone());
+            }
         }
         let mut sp3_reader = Sp3Reader::from_file(&sp3_path)
             .with_context(|| format!("Error reading SP3 orbits: {}", sp3_path.display()))?;
@@ -252,6 +262,9 @@ fn main() -> Result<()> {
         "adjacent_product_files": context_manifest,
         "product_padding_minutes": cli.product_padding_minutes,
         "station_marker": station_marker,
+        "station_metadata_file": cli.station_metadata.display().to_string(),
+        "station_registry_key": matched_station_key,
+        "station_metadata": matched_station,
         "approximate_position_ecef_m": processor.as_ref().map(|processor| {
             let p = processor.approximate_position();
             [p.x, p.y, p.z]

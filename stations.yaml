@@ -1,0 +1,29 @@
+schema_version: 1
+stations:
+  ALGO:
+    station_id: ALGO00CAN
+    four_character_id: ALGO
+    marker_name: ALGO
+    marker_number: "40104M002"
+    location: "Algonquin Park, Ontario, Canada"
+    operator: "Natural Resources Canada (NRCan)"
+    networks: [IGS08, IGS20, IGS14, IGS, RTS, "IGS Multi-GNSS"]
+    in_igs_network_since: "1993-08-01"
+    coordinates:
+      representation: geocentric_cartesian
+      frame: "ITRF (realization unspecified)"
+      reference_epoch: null
+      units: m
+      xyz: [918129.40, -4346071.20, 4561977.80]
+      quality: approximate
+      source: "IGS station page/site-log values shown to user; station page labels coordinates approximate"
+      accuracy_m: null
+      processing_note: "Do not use as PPP truth. Station page directs precise processing to official current IGS/ITRF coordinates and velocities propagated to the observation epoch."
+    latest_rinex_date: "2026-12-16"
+    rinex_data_center: CDDIS
+    receiver:
+      type: "SEPT POLARX5"
+      firmware: "5.3.2"
+    antenna:
+      type: "AOAD/M_T"
+      radome: "NONE"

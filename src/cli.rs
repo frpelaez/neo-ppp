@@ -20,6 +20,10 @@ pub struct Cli {
     #[arg(short, long)]
     pub input_dir: PathBuf,
 
+    /// YAML station registry; selected station is matched to the RINEX marker.
+    #[arg(long, default_value = "stations.yaml")]
+    pub station_metadata: PathBuf,
+
     /// Parent directory for a new run-specific export directory.
     #[arg(short, long, default_value = "results")]
     pub output_dir: PathBuf,
@@ -51,6 +55,9 @@ impl Cli {
                 "input directory does not exist: {}",
                 self.input_dir.display()
             );
+        }
+        if !self.station_metadata.is_file() {
+            bail!("station metadata file does not exist: {}", self.station_metadata.display());
         }
         if let Some(reference) = &self.reference_ecef
             && (reference.len() != 3 || reference.iter().any(|value| !value.is_finite()))

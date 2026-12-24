@@ -31,6 +31,7 @@ for those adjacent days are not needed.
 | `-s`, `--start-date YYYY-MM-DD` | Yes | First day to process. |
 | `-e`, `--end-date YYYY-MM-DD` | Yes | Last day to process, inclusive. Must be on or after the start date. |
 | `-i`, `--input-dir PATH` | Yes | Directory containing the daily observation, SP3, and CLK files. |
+| `--station-metadata PATH` | No | YAML station registry; defaults to `stations.yaml`. |
 | `-o`, `--output-dir PATH` | No | Parent directory for run exports; defaults to `results`. Each run gets a new subdirectory. |
 | `--product-padding-minutes N` | No | Load up to `N` minutes of orbit and clock samples from each adjacent day at every processing-day boundary; defaults to `60`. Use `0` to disable; maximum `1440`. |
 | `--reference-ecef X Y Z` | No | Surveyed receiver ECEF coordinates in meters, used to compute actual position error and convergence. |
@@ -82,6 +83,63 @@ measured from the first solved epoch; an unsolved epoch breaks the streak.
 Without a surveyed reference, the error columns are empty and the convergence
 result is `null`. The RINEX approximate station position initializes the filter
 and is not used as accuracy ground truth.
+
+## Coordinate, time, and unit conventions
+
+Observation epochs and processing epochs use the time scale carried by the
+RINEX observation epoch records. The supplied ALGO RINEX header declares GPS
+for `TIME OF FIRST OBS` and `TIME OF LAST OBS`; its UTC `PGM / RUN BY / DATE`
+field is file-generation metadata, not the observation time scale. The current
+pipeline treats these epochs as GPST and formats product padding boundaries as
+GPST. It does not convert UTC, Galileo System Time, GLONASS time, or BeiDou
+time into GPST. Inputs with other epoch scales must not be mixed until explicit
+conversion is implemented.
+
+Receiver coordinates from `APPROX POSITION XYZ`, the EKF state, SP3 positions
+after reading, and exported coordinates are ECEF metres. The geometry and
+troposphere functions use WGS84 ellipsoid constants for receiver geodetic
+latitude, longitude, and height. This is a computation convention; the code
+does not transform coordinates between terrestrial reference frames or
+coordinate epochs. SP3 coordinates are read in kilometres and converted to
+metres by `Sp3Reader`; SP3 frame labels are compared when adjacent files are
+merged, but are not transformed. The supplied products identify their frame as
+`IGc20` in SP3 and `IGS20_2437` in CLK metadata; these labels are recorded as
+product metadata and are not assumed to be interchangeable realizations.
+
+RINEX code observations are interpreted as metres, carrier phase as cycles,
+and signal strength as dB-Hz. Phase is converted to metres using the selected
+signal wavelength before combination. Satellite clock biases from RINEX CLK
+are seconds and are multiplied by the speed of light before entering the range
+measurement model. Receiver clock and troposphere states, ranges, and residuals
+are metres; satellite velocity is metres per second. These conversions occur
+at the reader or measurement boundary, so callers of the processing interface
+must use the normalized units described here.
+
+## Station metadata
+
+`stations.yaml` is the project registry for known stations. Coordinates include
+their representation, frame, reference epoch, units, source, and (when known)
+accuracy. The ALGO entry records the station page's approximate ITRF
+coordinates, station identifiers, location, operator, network memberships, and
+RINEX provenance. The page does not identify a specific ITRF realization or
+coordinate epoch, and directs precise processing to official current IGS/ITRF
+coordinates and velocities propagated to the observation epoch. Its
+`accuracy_m` is `null` because no uncertainty was provided. Do not use the
+approximate registry coordinates as PPP ground truth. The registry does not
+currently drive processing or convergence evaluation: `--reference-ecef`
+remains the explicit runtime input. The code does not propagate coordinates or
+transform frames.
+
+The RINEX `APPROX POSITION XYZ` value initializes the filter and is separate
+from the surveyed registry coordinate. Do not copy it into the registry as a
+reference.
+
+At startup the application parses the configured YAML registry and matches
+its station to the first observation file's marker name, four-character ID, or
+full station ID. The matched station record and registry path are included in
+`summary.json`. A valid registry may contain stations not present in the
+current run; an unmatched marker is recorded with no matched station metadata.
+Registry coordinates never implicitly enable reference-based convergence.
 
 ## Processing interface
 

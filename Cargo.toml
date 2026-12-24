@@ -10,5 +10,7 @@ clap = { version = "4.6.7", features = ["derive"] }
 nalgebra = "0.35.0"
 rinex = "0.22.0"
 serde_json = "1.0.151"
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
 sp3 = { version = "1.4.1", features = ["flate2"] }
 thiserror = "2.0.21"

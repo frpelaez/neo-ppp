@@ -5,3 +5,4 @@ pub mod ml;
 pub mod obs;
 pub mod output;
 pub mod processing;
+pub mod station;
