@@ -7,6 +7,7 @@ use rinex::prelude::{Constellation, Duration, Epoch, SV};
 use crate::{
     constants::SPEED_OF_LIGHT,
     io::{ApproxPosition, ClkReader, EpochObservation, Sp3Reader},
+    obs::config::ProcessingConfig,
     obs::{
         compute_geometry, compute_ionosphere_free,
         corrections::{compute_relativistic_correction, compute_tropospheric_delay},
@@ -19,8 +20,6 @@ use crate::{
         phase::AmbiguityTracker,
     },
 };
-
-pub const ELEVATION_MASK_RAD: f64 = std::f64::consts::PI / 36.0;
 
 /// Precise products needed for one epoch. Implementations can read files or supply test data.
 pub trait PreciseProducts {
@@ -115,6 +114,7 @@ impl EpochOutcome {
 
 /// Owns filter and phase-arc state across epochs; callers can feed successive daily products.
 pub struct PppProcessor {
+    config: ProcessingConfig,
     approximate_position: ApproxPosition,
     filter: ExtendedKalmanFilter,
     process_noise_q: DMatrix<f64>,
@@ -123,7 +123,7 @@ pub struct PppProcessor {
 }
 
 impl PppProcessor {
-    pub fn new(approximate_position: ApproxPosition) -> Self {
+    pub fn new(approximate_position: ApproxPosition, config: ProcessingConfig) -> Self {
         let initial_state = DVector::from_column_slice(&[0.0, 0.0, 0.0, 0.0, 0.1]);
         let initial_covariance = DMatrix::from_diagonal(&DVector::from_column_slice(&[
             1000.0 * 1000.0,
@@ -136,6 +136,7 @@ impl PppProcessor {
             0.001, 0.001, 0.001, 10.0, 0.0001,
         ]));
         Self {
+            config,
             approximate_position,
             filter: ExtendedKalmanFilter::new(initial_state, initial_covariance),
             process_noise_q,
@@ -203,12 +204,13 @@ impl PppProcessor {
                 prefit_phase_residual_m: None,
                 ambiguity_reset: false,
             };
-            let Some(if_res) = compute_ionosphere_free(sv_obs, sv.constellation) else {
+            let Some(if_res) = compute_ionosphere_free(sv_obs, sv.constellation, &self.config)
+            else {
                 observations.push(row);
                 continue;
             };
             row.p3_m = Some(if_res.p3);
-            if let Some(phase) = if_res.phase {
+            if let Some(phase) = &if_res.phase {
                 row.l3_m = Some(phase.l3);
                 row.loss_of_lock = Some(phase.loss_of_lock);
                 row.geometry_free_m = Some(phase.geometry_free);
@@ -239,7 +241,7 @@ impl PppProcessor {
             let geom = compute_geometry(&predicted_pos, &sat_pos_m, travel_time_s);
             let elevation_rad = elevation_from_los(&receiver_geodetic, &geom.los);
             row.elevation_deg = Some(elevation_rad.to_degrees());
-            if elevation_rad < ELEVATION_MASK_RAD {
+            if elevation_rad < self.config.elevation_mask_deg.to_radians() {
                 row.status = "below_elevation_mask";
                 observations.push(row);
                 continue;
@@ -312,9 +314,9 @@ impl PppProcessor {
             let mut r_data = vec![0.0; n * n];
             for (i, update) in updates.iter().enumerate() {
                 r_data[i * n + i] = if update.ambiguity_index.is_some() {
-                    0.03 * 0.03
+                    self.config.phase_sigma_m.powi(2)
                 } else {
-                    2.0 * 2.0
+                    self.config.code_sigma_m.powi(2)
                 };
             }
             let measurement_noise_r = DMatrix::from_row_slice(n, n, &r_data);
@@ -425,7 +427,11 @@ mod tests {
                 .map(|(id, xyz)| (SV::from_str(id).unwrap(), Vector3::from(xyz)))
                 .collect(),
         };
-        let mut processor = PppProcessor::new(reference);
+        let config = crate::obs::config::ProcessingConfig::from_file(
+            std::path::Path::new("config/global.yaml"),
+        )
+        .unwrap();
+        let mut processor = PppProcessor::new(reference, config);
         let start = Epoch::from_str("2026-09-01T00:00:00 GPST").unwrap();
         let make_epoch = |epoch, count: usize| EpochObservation {
             epoch,

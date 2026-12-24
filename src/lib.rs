@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod constants;
+pub mod definitions;
 pub mod io;
 pub mod ml;
 pub mod obs;

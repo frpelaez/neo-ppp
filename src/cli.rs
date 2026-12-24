@@ -24,6 +24,10 @@ pub struct Cli {
     #[arg(long, default_value = "stations.yaml")]
     pub station_metadata: PathBuf,
 
+    /// YAML processing configuration (signal definitions and estimator settings).
+    #[arg(long, default_value = "config/global.yaml")]
+    pub config: PathBuf,
+
     /// Parent directory for a new run-specific export directory.
     #[arg(short, long, default_value = "results")]
     pub output_dir: PathBuf,
@@ -58,6 +62,9 @@ impl Cli {
         }
         if !self.station_metadata.is_file() {
             bail!("station metadata file does not exist: {}", self.station_metadata.display());
+        }
+        if !self.config.is_file() {
+            bail!("processing config file does not exist: {}", self.config.display());
         }
         if let Some(reference) = &self.reference_ecef
             && (reference.len() != 3 || reference.iter().any(|value| !value.is_finite()))

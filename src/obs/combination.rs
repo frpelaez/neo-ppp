@@ -1,24 +1,8 @@
-use rinex::prelude::Constellation;
-
-use crate::{constants::SPEED_OF_LIGHT, io::SvObservation};
-
-/// Standard frequencies for GPS in Hz
-const GPS_F1: f64 = 1575.42_f64 * 1_000_000.0;
-const GPS_F2: f64 = 1227.60_f64 * 1_000_000.0;
-
-/// Standard wavelengths for GPS in meters
-const _GPS_LAMBDA1: f64 = SPEED_OF_LIGHT / GPS_F1;
-const _GPS_LAMBDA2: f64 = SPEED_OF_LIGHT / GPS_F2;
-
-const L1_PHASE_CODES: [&str; 3] = ["L1C", "L1W", "L1P"];
-const L2_PHASE_CODES: [&str; 3] = ["L2W", "L2X", "L2C"];
-const GAL_F1: f64 = 1575.42e6;
-const GAL_F5: f64 = 1176.45e6;
-const GAL_L1_CODES: [&str; 2] = ["L1C", "L1X"];
-const GAL_L5_CODES: [&str; 2] = ["L5Q", "L5X"];
+use rinex::prelude::Constellation as RinexConstellation;
+use crate::{constants::SPEED_OF_LIGHT, definitions::GnssConstellation, io::SvObservation, obs::config::ProcessingConfig};
 
 /// Result of applying Ionosphere-Free combination to a satellite
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct IonosphereFreeResult {
     /// ionosphere-free pseudorange in meters
     pub p3: f64,
@@ -26,7 +10,7 @@ pub struct IonosphereFreeResult {
     pub phase: Option<IonosphereFreePhase>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct IonosphereFreePhase {
     /// Ionosphere-free carrier phase in meters.
     pub l3: f64,
@@ -35,35 +19,26 @@ pub struct IonosphereFreePhase {
     /// RINEX loss-of-lock or half-cycle indicator on either phase.
     pub loss_of_lock: bool,
     /// Observable codes used for the phase pair.
-    pub signal_pair: (&'static str, &'static str),
+    pub signal_pair: (String, String),
 }
 
 /// Calculate the ionosphere-free combination for GPS or Galileo
 pub fn compute_ionosphere_free(
     obs: &SvObservation,
-    constellation: Constellation,
+    constellation: RinexConstellation,
+    config: &ProcessingConfig,
 ) -> Option<IonosphereFreeResult> {
-    let (f1, f2, code1, code2, phase1, phase2) = match constellation {
-        Constellation::GPS => (
-            GPS_F1,
-            GPS_F2,
-            &["C1C", "C1W", "C1P"][..],
-            &["C2W", "C2X", "C2C"][..],
-            &L1_PHASE_CODES[..],
-            &L2_PHASE_CODES[..],
-        ),
-        Constellation::Galileo => (
-            GAL_F1,
-            GAL_F5,
-            &["C1C", "C1X"][..],
-            &["C5Q", "C5X"][..],
-            &GAL_L1_CODES[..],
-            &GAL_L5_CODES[..],
-        ),
-        _ => return None,
-    };
-    let first = code1.iter().find_map(|code| obs.pseudorange.get(*code))?;
-    let second = code2.iter().find_map(|code| obs.pseudorange.get(*code))?;
+    let system=config.constellation(GnssConstellation::from(constellation))?;
+    let first_signal=system.signals.first()?; let second_signal=system.signals.get(1)?;
+    let (f1, f2) = (first_signal.frequency_hz, second_signal.frequency_hz);
+    let first = first_signal
+        .code_observables
+        .iter()
+        .find_map(|code| obs.pseudorange.get(code))?;
+    let second = second_signal
+        .code_observables
+        .iter()
+        .find_map(|code| obs.pseudorange.get(code))?;
     let f1_sq = f1 * f1;
     let f2_sq = f2 * f2;
     let denom = f1_sq - f2_sq;
@@ -76,13 +51,15 @@ pub fn compute_ionosphere_free(
     let alpha2 = -f2_sq / denom;
 
     let p3 = alpha1 * first + alpha2 * second;
-    let phase = phase1
+    let phase = first_signal
+        .phase_observables
         .iter()
-        .find_map(|&code| obs.phase.get(code).map(|&cycles| (code, cycles)))
+        .find_map(|code| obs.phase.get(code).map(|&cycles| (code.as_str(), cycles)))
         .zip(
-            phase2
+            second_signal
+                .phase_observables
                 .iter()
-                .find_map(|&code| obs.phase.get(code).map(|&cycles| (code, cycles))),
+                .find_map(|code| obs.phase.get(code).map(|&cycles| (code.as_str(), cycles))),
         )
         .map(|((l1_code, l1_cycles), (l2_code, l2_cycles))| {
             let l1_meters = l1_cycles * SPEED_OF_LIGHT / f1;
@@ -93,7 +70,7 @@ pub fn compute_ionosphere_free(
                 loss_of_lock: [l1_code, l2_code]
                     .iter()
                     .any(|&code| obs.lli.get(code).copied().unwrap_or(0) & 0b11 != 0),
-                signal_pair: (l1_code, l2_code),
+                signal_pair: (l1_code.to_string(), l2_code.to_string()),
             }
         });
 
@@ -103,6 +80,8 @@ pub fn compute_ionosphere_free(
 #[cfg(test)]
 mod tests {
     use super::compute_ionosphere_free;
+    use crate::obs::config::ProcessingConfig;
+    fn config() -> ProcessingConfig { ProcessingConfig::from_file(std::path::Path::new("config/global.yaml")).unwrap() }
     use crate::io::SvObservation;
 
     #[test]
@@ -114,7 +93,7 @@ mod tests {
         obs.phase.insert("L2W".into(), 1.0);
         obs.lli.insert("L2W".into(), 1);
 
-        let result = compute_ionosphere_free(&obs, sp3::prelude::Constellation::GPS).unwrap();
+        let result = compute_ionosphere_free(&obs, sp3::prelude::Constellation::GPS, &config()).unwrap();
         let phase = result.phase.unwrap();
         assert!((result.p3 - 20_000_000.0).abs() < 1e-6);
         // One cycle on each frequency gives these GPS L1/L2 meter combinations.
@@ -130,10 +109,31 @@ mod tests {
         obs.pseudorange.insert("C2W".into(), 20_000_000.0);
 
         assert!(
-            compute_ionosphere_free(&obs, sp3::prelude::Constellation::GPS)
+            compute_ionosphere_free(&obs, sp3::prelude::Constellation::GPS, &config())
                 .unwrap()
                 .phase
                 .is_none()
         );
+    }
+
+    #[test]
+    fn galileo_e1_e5a_combination_uses_configured_codes_and_frequencies() {
+        let mut obs = SvObservation::default();
+        obs.pseudorange.insert("C1C".into(), 23_000_000.0);
+        obs.pseudorange.insert("C5Q".into(), 23_000_000.0);
+        obs.phase.insert("L1C".into(), 1.0);
+        obs.phase.insert("L5Q".into(), 1.0);
+        let result = compute_ionosphere_free(&obs, sp3::prelude::Constellation::Galileo, &config()).unwrap();
+        assert!((result.p3 - 23_000_000.0).abs() < 1e-6);
+        assert!(result.phase.is_some());
+        assert_eq!(result.phase.unwrap().signal_pair, ("L1C".to_string(), "L5Q".to_string()));
+    }
+
+    #[test]
+    fn disabled_constellation_is_not_combined() {
+        let mut obs = SvObservation::default();
+        obs.pseudorange.insert("C1C".into(), 23_000_000.0);
+        obs.pseudorange.insert("C5Q".into(), 23_000_000.0);
+        assert!(compute_ionosphere_free(&obs, sp3::prelude::Constellation::BeiDou, &config()).is_none());
     }
 }

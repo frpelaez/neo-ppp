@@ -1,0 +1,34 @@
+schema_version: 1
+elevation_mask_deg: 5.0
+code_sigma_m: 2.0
+phase_sigma_m: 0.03
+snr_weighting:
+  enabled: false
+  reference_dbhz: 45.0
+  sigma_scale: 0.05
+  minimum_scale: 1.0
+constellations:
+  gps:
+    enabled: false
+    signals:
+      - band: gps_l1
+        frequency_hz: 1575420000.0
+        code_observables: [C1C, C1W, C1P]
+        phase_observables: [L1C, L1W, L1P]
+      - band: gps_l2
+        frequency_hz: 1227600000.0
+        code_observables: [C2W, C2X, C2C]
+        phase_observables: [L2W, L2X, L2C]
+  galileo:
+    enabled: true
+    signals:
+      - band: galileo_e1
+        frequency_hz: 1575420000.0
+        code_observables: [C1C, C1X]
+        phase_observables: [L1C, L1X]
+      - band: galileo_e5a
+        frequency_hz: 1176450000.0
+        code_observables: [C5Q, C5X]
+        phase_observables: [L5Q, L5X]
+  glonass: { enabled: false, signals: [] }
+  bei_dou: { enabled: false, signals: [] }

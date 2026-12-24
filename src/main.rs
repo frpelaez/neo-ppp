@@ -4,8 +4,9 @@ use clap::Parser;
 use neo_ppp::{
     cli::Cli,
     io::{ApproxPosition, ClkReader, RinexObsReader, Sp3Reader},
+    obs::config::ProcessingConfig,
     output::{ConvergenceTracker, EpochRecord, RunExporter, position_error_3d_m},
-    processing::{ELEVATION_MASK_RAD, EpochOutcome, PppProcessor, ProductReaders},
+    processing::{EpochOutcome, PppProcessor, ProductReaders},
     station::StationRegistry,
 };
 use rinex::prelude::{Duration, Epoch};
@@ -55,6 +56,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     cli.validate()?;
     let station_registry = StationRegistry::from_file(&cli.station_metadata)?;
+    let processing_config = ProcessingConfig::from_file(&cli.config)?;
     let input_files = discover_inputs(&cli)?;
     let input_manifest: Vec<_> = input_files
         .iter()
@@ -119,7 +121,7 @@ fn main() -> Result<()> {
                 "[*] Station approx position: X={:.3}, Y={:.3}, Z={:.3}",
                 position.x, position.y, position.z
             );
-            processor = Some(PppProcessor::new(position));
+            processor = Some(PppProcessor::new(position, processing_config.clone()));
         }
         let processor = processor.as_mut().expect("processor initialized above");
         let epochs = obs_reader.extract_epochs();
@@ -265,11 +267,12 @@ fn main() -> Result<()> {
         "station_metadata_file": cli.station_metadata.display().to_string(),
         "station_registry_key": matched_station_key,
         "station_metadata": matched_station,
+        "processing_config_file": cli.config.display().to_string(),
+        "processing_config": processing_config,
         "approximate_position_ecef_m": processor.as_ref().map(|processor| {
             let p = processor.approximate_position();
             [p.x, p.y, p.z]
         }),
-        "elevation_mask_deg": ELEVATION_MASK_RAD.to_degrees(),
         "reference_ecef_m": reference,
         "convergence_criterion": {
             "position_error_3d_threshold_m": cli.convergence_threshold_m,

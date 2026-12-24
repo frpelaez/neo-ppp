@@ -12,7 +12,7 @@ struct PhaseArc {
     index: usize,
     last_epoch: Epoch,
     last_geometry_free_m: f64,
-    signal_pair: (&'static str, &'static str),
+    signal_pair: (String, String),
 }
 
 /// Tracks one float ambiguity per satellite and detects interrupted phase arcs.
@@ -46,7 +46,7 @@ impl AmbiguityTracker {
             }
             arc.last_epoch = epoch;
             arc.last_geometry_free_m = phase.geometry_free;
-            arc.signal_pair = phase.signal_pair;
+            arc.signal_pair = phase.signal_pair.clone();
             (arc.index, reset)
         } else {
             let index = filter.add_ambiguity(initial_m, AMBIGUITY_INITIAL_VARIANCE_M2);
@@ -56,7 +56,7 @@ impl AmbiguityTracker {
                     index,
                     last_epoch: epoch,
                     last_geometry_free_m: phase.geometry_free,
-                    signal_pair: phase.signal_pair,
+                    signal_pair: phase.signal_pair.clone(),
                 },
             );
             (index, false)
@@ -86,7 +86,7 @@ mod tests {
             l3: 20_000_010.0,
             geometry_free: 1.0,
             loss_of_lock: false,
-            signal_pair: ("L1C", "L2W"),
+            signal_pair: ("L1C".into(), "L2W".into()),
         };
 
         let (index, reset) = tracker.observe(&mut filter, t0, sv, 20_000_000.0, &phase);

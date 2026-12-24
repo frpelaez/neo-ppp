@@ -1,11 +1,12 @@
 # neo-ppp
 
-`neo-ppp` is a Rust prototype for GPS precise point positioning. It reads daily
+`neo-ppp` is a Rust prototype for GPS and Galileo precise point positioning. It reads daily
 station observations (Compact RINEX), precise satellite orbits (SP3), and precise
 satellite clocks (RINEX CLK). For each epoch, it combines GPS L1/L2 observations
 to remove the first-order ionospheric delay, applies orbit, clock, Earth-rotation,
 relativistic, and tropospheric corrections, and updates a receiver position with
-an extended Kalman filter. Carrier-phase measurements use float ambiguities that
+an extended Kalman filter. GPS L1/L2 and Galileo E1/E5a combinations are selected
+from a YAML processing configuration. Carrier-phase measurements use float ambiguities that
 are reset when a cycle slip or tracking gap is detected.
 
 ## Run
@@ -32,6 +33,7 @@ for those adjacent days are not needed.
 | `-e`, `--end-date YYYY-MM-DD` | Yes | Last day to process, inclusive. Must be on or after the start date. |
 | `-i`, `--input-dir PATH` | Yes | Directory containing the daily observation, SP3, and CLK files. |
 | `--station-metadata PATH` | No | YAML station registry; defaults to `stations.yaml`. |
+| `--config PATH` | No | YAML processing config; defaults to `config/global.yaml`. |
 | `-o`, `--output-dir PATH` | No | Parent directory for run exports; defaults to `results`. Each run gets a new subdirectory. |
 | `--product-padding-minutes N` | No | Load up to `N` minutes of orbit and clock samples from each adjacent day at every processing-day boundary; defaults to `60`. Use `0` to disable; maximum `1440`. |
 | `--reference-ecef X Y Z` | No | Surveyed receiver ECEF coordinates in meters, used to compute actual position error and convergence. |
@@ -51,8 +53,8 @@ and incompatible SP3 metadata produce an error. Orbit interpolation requires
 several samples on either side, so a very short padding interval may still
 leave some boundary epochs uncovered.
 
-This is still a research prototype. It currently processes GPS only, estimates
-float rather than fixed integer ambiguities, and assumes standard atmospheric
+This is still a research prototype. It processes GPS and Galileo using
+configured dual-frequency combinations, estimates float rather than fixed integer ambiguities, and assumes standard atmospheric
 conditions when local weather measurements are unavailable. The printed
 uncertainty comes from the filter covariance and is not an external accuracy
 assessment.
@@ -66,7 +68,7 @@ receiver clock and zenith delay residual, formal position sigmas, measurement
 counts, prefit residual RMS, and processing time. Coordinates on unsolved rows
 are the predicted filter state; only `status=solved` rows are position solutions.
 
-`observations.csv` has one row per GPS satellite seen at each epoch. It records
+`observations.csv` has one row per GPS or Galileo satellite seen at each epoch. It records
 whether the measurement entered a successful update, its rejection reason if
 not, ionosphere-free code and phase values, elevation, available L1/L2 signal
 strength, lock-loss flag, geometry-free phase combination, prefit residuals,
@@ -114,6 +116,21 @@ measurement model. Receiver clock and troposphere states, ranges, and residuals
 are metres; satellite velocity is metres per second. These conversions occur
 at the reader or measurement boundary, so callers of the processing interface
 must use the normalized units described here.
+
+## YAML configuration and station metadata
+
+`config/global.yaml` controls enabled constellations, signal bands, frequencies,
+RINEX code and phase observable preference order, elevation mask, and code and
+phase measurement standard deviations. SNR weighting parameters are present in
+the schema, but SNR weighting is currently disabled and not applied to the
+measurement covariance. The selected config path and parsed configuration are
+included in `summary.json`; changing a config file changes the processing
+behavior and should be recorded with evaluation results.
+
+The config loader validates the schema version, elevation mask range, positive
+measurement sigmas, and two-signal definitions for enabled constellations.
+GPS and Galileo are enabled by default. GLONASS and BeiDou are disabled and
+have no supported signal combinations yet.
 
 ## Station metadata
 
