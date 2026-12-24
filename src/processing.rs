@@ -8,7 +8,7 @@ use crate::{
     constants::SPEED_OF_LIGHT,
     io::{ApproxPosition, ClkReader, EpochObservation, Sp3Reader},
     obs::{
-        compute_geometry, compute_ionosphere_free_gps,
+        compute_geometry, compute_ionosphere_free,
         corrections::{compute_relativistic_correction, compute_tropospheric_delay},
         ecef_to_geodetic,
         ekf::{
@@ -48,7 +48,7 @@ impl PreciseProducts for ProductReaders<'_> {
     }
 }
 
-/// Features and disposition of one GPS satellite observation.
+/// Features and disposition of one satellite observation.
 pub struct ObservationRecord {
     pub epoch_index: usize,
     pub epoch: String,
@@ -172,7 +172,10 @@ impl PppProcessor {
         let mut satellites: Vec<_> = epoch_obs.sv_observations.iter().collect();
         satellites.sort_unstable_by_key(|(sv, _)| **sv);
         for (sv, sv_obs) in satellites {
-            if sv.constellation != Constellation::GPS {
+            if !matches!(
+                sv.constellation,
+                Constellation::GPS | Constellation::Galileo
+            ) {
                 continue;
             }
             let mut row = ObservationRecord {
@@ -200,7 +203,7 @@ impl PppProcessor {
                 prefit_phase_residual_m: None,
                 ambiguity_reset: false,
             };
-            let Some(if_res) = compute_ionosphere_free_gps(sv_obs) else {
+            let Some(if_res) = compute_ionosphere_free(sv_obs, sv.constellation) else {
                 observations.push(row);
                 continue;
             };
